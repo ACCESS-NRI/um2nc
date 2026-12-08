@@ -261,6 +261,8 @@ def fix_latlon_coords(cube, grid_type, dlat, dlon, start_lat, start_lon):
     grid_type: (string) model horizontal grid type.
     dlat: (float) meridional spacing between latitude grid points.
     dlon: (float) zonal spacing between longitude grid points.
+    start_lat: (float) grid latitude origin.
+    start_lon: (float) grid longitude origin.
     """
 
     try:
