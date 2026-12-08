@@ -25,6 +25,8 @@ import iris.exceptions
 
 D_LAT_N96 = 1.25   # Degrees between latitude points on N96 grid
 D_LON_N96 = 1.875  # Degrees between longitude points on N96 grid
+START_LAT_N96 = -90.0
+START_LON_N96 = 0.0
 
 
 @pytest.fixture
@@ -75,7 +77,11 @@ def mule_vars(z_sea_rho_data, z_sea_theta_data):
     """
     d_lat = 1.25  # spacing manually copied from aiihca.paa1jan.subset file
     d_lon = 1.875
-    return um2nc.MuleVars(um2nc.GRID_NEW_DYNAMICS, d_lat, d_lon, z_sea_rho_data, z_sea_theta_data)
+    start_lat = -90.
+    start_lon = 0.
+    return um2nc.MuleVars(um2nc.GRID_NEW_DYNAMICS, d_lat, d_lon,
+                          start_lat, start_lon,
+                          z_sea_rho_data, z_sea_theta_data)
 
 
 @dataclass(frozen=True)
@@ -346,19 +352,23 @@ def test_get_grid_type_error():
 
 
 # NB: these next tests are somewhat contrived using unittest.mock
-def test_get_grid_spacing():
+def test_get_grid_constants():
     r_spacing = 3.5
     c_spacing = 4.5
+    start_lat = -90.
+    start_lon = 0.
 
     # NB: use mocking while finding method to create synthetic mule objects from real data
     m_real_constants = mock.Mock()
     m_real_constants.row_spacing = r_spacing
     m_real_constants.col_spacing = c_spacing
+    m_real_constants.start_lat = start_lat
+    m_real_constants.start_lon = start_lon
 
     ff = mule.ff.FieldsFile()
     ff.real_constants = m_real_constants
 
-    assert um2nc.get_grid_spacing(ff) == (r_spacing, c_spacing)
+    assert um2nc.get_grid_constants(ff) == (r_spacing, c_spacing, start_lat, start_lon)
 
 
 def test_get_z_sea_constants():
@@ -764,7 +774,8 @@ def test_fix_latlon_coords_river(ua_plev_cube,
     assert_coordinates_are_unmodified(cube_lat_coord, cube_lon_coord)
 
     um2nc.fix_latlon_coords(cube_with_river_coords, um2nc.GRID_END_GAME,
-                            D_LAT_N96, D_LON_N96)
+                            D_LAT_N96, D_LON_N96,
+                            START_LAT_N96, START_LON_N96)
 
     # Checks post modifications.
     assert cube_lat_coord.var_name == um2nc.VAR_NAME_LAT_RIVER
@@ -797,7 +808,8 @@ def test_fix_latlon_coords_uv(ua_plev_cube,
         assert_coordinates_are_unmodified(lat_coordinate, lon_coordinate)
 
         um2nc.fix_latlon_coords(cube_with_uv_coords, grid_type,
-                                D_LAT_N96, D_LON_N96)
+                                D_LAT_N96, D_LON_N96,
+                                START_LAT_N96, START_LON_N96)
 
         assert lat_coordinate.var_name == um2nc.VAR_NAME_LAT_V
         assert lon_coordinate.var_name == um2nc.VAR_NAME_LON_U
@@ -838,7 +850,8 @@ def test_fix_latlon_coords_standard(ua_plev_cube,
         assert_coordinates_are_unmodified(lat_coordinate, lon_coordinate)
 
         um2nc.fix_latlon_coords(cube_with_uv_coords, grid_type,
-                                D_LAT_N96, D_LON_N96)
+                                D_LAT_N96, D_LON_N96,
+                                START_LAT_N96, START_LON_N96)
 
         assert lat_coordinate.var_name == um2nc.VAR_NAME_LAT_STANDARD
         assert lon_coordinate.var_name == um2nc.VAR_NAME_LON_STANDARD
@@ -869,7 +882,8 @@ def test_fix_latlon_coords_single_point(ua_plev_cube):
     assert not has_bounds(lat_coord_single, lon_coord_single)
 
     um2nc.fix_latlon_coords(cube_with_uv_coords, um2nc.GRID_NEW_DYNAMICS,
-                            D_LAT_N96, D_LON_N96)
+                            D_LAT_N96, D_LON_N96,
+                            START_LAT_N96, START_LON_N96)
 
     assert has_bounds(lat_coord_single, lon_coord_single)
     assert np.array_equal(lat_coord_single.bounds, expected_lat_bounds)
@@ -899,7 +913,8 @@ def test_fix_latlon_coords_has_bounds(ua_plev_cube):
     assert has_bounds(lat_coord, lon_coord)
 
     um2nc.fix_latlon_coords(cube_with_uv_coords, um2nc.GRID_NEW_DYNAMICS,
-                            D_LAT_N96, D_LON_N96)
+                            D_LAT_N96, D_LON_N96,
+                            START_LAT_N96, START_LON_N96)
 
     assert np.array_equal(lat_coord.bounds, lat_bounds)
     assert np.array_equal(lon_coord.bounds, lon_bounds)
@@ -922,7 +937,8 @@ def test_fix_latlon_coords_missing_coord_error(ua_plev_cube):
 
     with pytest.raises(UnsupportedTimeSeriesError):
         um2nc.fix_latlon_coords(cube_with_fake_coord, um2nc.GRID_NEW_DYNAMICS,
-                                D_LAT_N96, D_LON_N96)
+                                D_LAT_N96, D_LON_N96,
+                                START_LAT_N96, START_LON_N96)
 
 
 def test_fix_cell_methods_drop_hours():
@@ -992,7 +1008,7 @@ def test_fix_cell_methods_time_cell_methods(has_time, has_bnds, cell_methods, is
     cms = []
     for method, coord in cell_methods:
         cms.append(iris.coords.CellMethod(method, coord))
-    
+
     # Make the cube with 10 data point
     data = [0] * 10
     cube = iris.cube.Cube(data, cell_methods=cms)
@@ -1022,7 +1038,7 @@ def test_fix_cell_methods_time_cell_methods(has_time, has_bnds, cell_methods, is
     time_point_present = [cm.method == 'point' and \
             len(cm.coord_names)==1 and 'time' in cm.coord_names \
             for cm in modified]
-    
+
     assert any(time_point_present) == is_snap, f"Expected {str(modified)} to match {is_snap}"
 
     # There should only be one cell_method that matches
