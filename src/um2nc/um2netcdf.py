@@ -100,7 +100,7 @@ def pg_calendar(self):
 PPField.calendar = pg_calendar
 
 
-def fix_lat_coord_name(lat_coordinate, grid_type, dlat):
+def fix_lat_coord_name(lat_coordinate, grid_type, dlat, start_lat):
     """
     Add a 'var_name' attribute to a latitude coordinate object
     based on the grid it lies on.
@@ -113,6 +113,7 @@ def fix_lat_coord_name(lat_coordinate, grid_type, dlat):
     lat_coordinate: coordinate object from iris cube (edits in place).
     grid_type: (string) model horizontal grid type.
     dlat: (float) meridional spacing between latitude grid points.
+    start_lat: (float) grid latitude origin.
     """
 
     if lat_coordinate.name() != LATITUDE:
@@ -120,13 +121,13 @@ def fix_lat_coord_name(lat_coordinate, grid_type, dlat):
 
     if is_lat_river_grid(lat_coordinate.points):
         lat_coordinate.var_name = VAR_NAME_LAT_RIVER
-    elif is_lat_v_grid(lat_coordinate.points, grid_type, dlat):
+    elif is_lat_v_grid(lat_coordinate.points, grid_type, dlat, start_lat):
         lat_coordinate.var_name = VAR_NAME_LAT_V
     else:
         lat_coordinate.var_name = VAR_NAME_LAT_STANDARD
 
 
-def fix_lon_coord_name(lon_coordinate, grid_type, dlon):
+def fix_lon_coord_name(lon_coordinate, grid_type, dlon, start_lon):
     """
     Add a 'var_name' attribute to a longitude coordinate object
     based on the grid it lies on.
@@ -139,6 +140,7 @@ def fix_lon_coord_name(lon_coordinate, grid_type, dlon):
     lon_coordinate: coordinate object from iris cube (edits in place).
     grid_type: (string) model horizontal grid type.
     dlon: (float) zonal spacing between longitude grid points.
+    start_lon: (float) grid longitude origin.
     """
 
     if lon_coordinate.name() != LONGITUDE:
@@ -146,7 +148,7 @@ def fix_lon_coord_name(lon_coordinate, grid_type, dlon):
 
     if is_lon_river_grid(lon_coordinate.points):
         lon_coordinate.var_name = VAR_NAME_LON_RIVER
-    elif is_lon_u_grid(lon_coordinate.points, grid_type, dlon):
+    elif is_lon_u_grid(lon_coordinate.points, grid_type, dlon, start_lon):
         lon_coordinate.var_name = VAR_NAME_LON_U
     else:
         lon_coordinate.var_name = VAR_NAME_LON_STANDARD
@@ -175,7 +177,7 @@ def is_lon_river_grid(longitude_points):
     return len(longitude_points) == NUM_LON_RIVER_GRID_POINTS
 
 
-def is_lat_v_grid(latitude_points, grid_type, dlat):
+def is_lat_v_grid(latitude_points, grid_type, dlat, start_lat):
     """
     Check whether latitude points are on the lat_v grid.
 
@@ -184,20 +186,21 @@ def is_lat_v_grid(latitude_points, grid_type, dlat):
     latitude_points: (array) 1D array of latitude grid points.
     grid_type: (string) model horizontal grid type.
     dlat: (float) meridional spacing between latitude grid points.
+    start_lat: (float) grid latitude origin.
     """
     min_latitude = latitude_points[0]
-    min_lat_v_nd_grid = -90.0 + 0.5 * dlat
-    min_lat_v_eg_grid = -90
+    min_lat_v_nd_grid = start_lat + 0.5 * dlat
+    min_lat_v_eg_grid = start_lat
 
     if grid_type == GRID_END_GAME:
-        return min_latitude == min_lat_v_eg_grid
+        return np.allclose(min_lat_v_eg_grid, min_latitude)
     elif grid_type == GRID_NEW_DYNAMICS:
         return np.allclose(min_lat_v_nd_grid, min_latitude)
 
     return False
 
 
-def is_lon_u_grid(longitude_points, grid_type, dlon):
+def is_lon_u_grid(longitude_points, grid_type, dlon, start_lon):
     """
     Check whether longitude points are on the lon_u grid.
 
@@ -206,13 +209,14 @@ def is_lon_u_grid(longitude_points, grid_type, dlon):
     longitude_points: (array) 1D array of longitude grid points.
     grid_type: (string) model horizontal grid type.
     dlon: (float) zonal spacing between longitude grid points.
+    start_lon: (float) grid longitude origin.
     """
     min_longitude = longitude_points[0]
-    min_lon_u_nd_grid = 0.5 * dlon
-    min_lon_u_eg_grid = 0
+    min_lon_u_nd_grid = start_lon + 0.5 * dlon
+    min_lon_u_eg_grid = start_lon
 
     if grid_type == GRID_END_GAME:
-        return min_longitude == min_lon_u_eg_grid
+        return np.allclose(min_lon_u_eg_grid, min_longitude)
     elif grid_type == GRID_NEW_DYNAMICS:
         return np.allclose(min_lon_u_nd_grid, min_longitude)
 
@@ -242,7 +246,7 @@ def add_latlon_coord_bounds(cube_coordinate):
             cube_coordinate.bounds = GLOBAL_COORD_BOUNDS[coordinate_name]
 
 
-def fix_latlon_coords(cube, grid_type, dlat, dlon):
+def fix_latlon_coords(cube, grid_type, dlat, dlon, start_lat, start_lon):
     """
     Wrapper function to modify cube's horizontal coordinates
     (latitude and longitude). Converts to float64, adds grid bounds,
@@ -273,8 +277,8 @@ def fix_latlon_coords(cube, grid_type, dlat, dlon):
     add_latlon_coord_bounds(latitude_coordinate)
     add_latlon_coord_bounds(longitude_coordinate)
 
-    fix_lat_coord_name(latitude_coordinate, grid_type, dlat)
-    fix_lon_coord_name(longitude_coordinate, grid_type, dlon)
+    fix_lat_coord_name(latitude_coordinate, grid_type, dlat, start_lat)
+    fix_lon_coord_name(longitude_coordinate, grid_type, dlon, start_lon)
 
 
 def get_default_fill_value(cube):
@@ -439,7 +443,7 @@ def fix_cell_methods(cube):
     A tuple of cell methods, with time: point possibly added and "hour" removed from interval names
     """
     cell_methods = cube.cell_methods
-    
+
     # Add missing CellMethod for instantaneous data
     if any([coord.standard_name == "time" and not coord.has_bounds() for coord in cube.coords()]) and \
         not any(["time" in cm.coord_names for cm in cell_methods]):
@@ -564,7 +568,8 @@ def process_cubes(cubes, mv, args):
         #   Interval in cell methods isn't reliable so better to remove it.
         c.cell_methods = fix_cell_methods(c)
 
-        fix_latlon_coords(c, mv.grid_type, mv.d_lat, mv.d_lon)
+        fix_latlon_coords(c, mv.grid_type, mv.d_lat, mv.d_lon,
+                          mv.start_lat, mv.start_lon)
         fix_level_coord(c, mv.z_rho, mv.z_theta)
 
         if do_masking:
@@ -604,7 +609,8 @@ def process_cubes(cubes, mv, args):
         yield c, fill_value, unlimited_dimensions
 
 
-MuleVars = collections.namedtuple("MuleVars", "grid_type, d_lat, d_lon, z_rho, z_theta")
+MuleVars = collections.namedtuple("MuleVars",
+                    "grid_type, d_lat, d_lon, start_lat, start_lon, z_rho, z_theta")
 
 
 # TODO: rename this function, it's *getting* variables
@@ -630,10 +636,11 @@ def process_mule_vars(fields_file: mule.ff.FieldsFile):
         raise NotImplementedError(msg)  # fail fast
 
     grid_type = get_grid_type(fields_file)
-    d_lat, d_lon = get_grid_spacing(fields_file)
+    d_lat, d_lon, start_lat, start_lon = get_grid_constants(fields_file)
     z_rho, z_theta = get_z_sea_constants(fields_file)
 
-    return MuleVars(grid_type, d_lat, d_lon, z_rho, z_theta)
+    return MuleVars(grid_type, d_lat, d_lon, start_lat, start_lon,
+                    z_rho, z_theta)
 
 
 def get_grid_type(ff):
@@ -658,9 +665,9 @@ def get_grid_type(ff):
         raise PostProcessingError(f"Unable to determine grid staggering from header '{staggering}'")
 
 
-def get_grid_spacing(ff):
+def get_grid_constants(ff):
     """
-    Helper function for accessing grid spacing variables.
+    Helper function for accessing grid definition variables.
 
     Parameters
     ----------
@@ -668,12 +675,13 @@ def get_grid_spacing(ff):
 
     Returns
     -------
-    (row_spacing, column_spacing) tuple of floats.
+    (row_spacing, column_spacing, start_lat, start_lon) tuple of floats.
     """
     try:
-        return ff.real_constants.row_spacing, ff.real_constants.col_spacing
+        return (ff.real_constants.row_spacing, ff.real_constants.col_spacing,
+               ff.real_constants.start_lat, ff.real_constants.start_lon)
     except AttributeError as err:
-        msg = f"Mule {type(ff)} file lacks row and/or col spacing. File type not yet supported."
+        msg = f"Mule {type(ff)} file lacks grid constants. File type not yet supported."
         raise NotImplementedError(msg) from err
 
 
