@@ -47,6 +47,10 @@ XCONV_LONG_NAME_LIMIT = 110
 LONGITUDE = "longitude"
 LATITUDE = "latitude"
 
+# For rotated grids
+GRID_LONGITUDE = "grid_longitude"
+GRID_LATITUDE = "grid_latitude"
+
 # Bounds for global single cells
 GLOBAL_COORD_BOUNDS = {LONGITUDE: np.array([[0.0, 360.0]]), LATITUDE: np.array([[-90.0, 90.0]])}
 
@@ -265,12 +269,8 @@ def fix_latlon_coords(cube, grid_type, dlat, dlon, start_lat, start_lon):
     start_lon: (float) grid longitude origin.
     """
 
-    try:
-        latitude_coordinate = cube.coord(LATITUDE)
-        longitude_coordinate = cube.coord(LONGITUDE)
-    except iris.exceptions.CoordinateNotFoundError as coord_error:
-        msg = "Missing latitude or longitude coordinate for variable (possible timeseries?): \n" f"{cube}\n"
-        raise UnsupportedTimeSeriesError(msg) from coord_error
+    latitude_coordinate = cube.coord(LATITUDE)
+    longitude_coordinate = cube.coord(LONGITUDE)
 
     # Force to double for consistency with CMOR
     latitude_coordinate.points = latitude_coordinate.points.astype(np.float64)
@@ -281,6 +281,90 @@ def fix_latlon_coords(cube, grid_type, dlat, dlon, start_lat, start_lon):
 
     fix_lat_coord_name(latitude_coordinate, grid_type, dlat, start_lat)
     fix_lon_coord_name(longitude_coordinate, grid_type, dlon, start_lon)
+
+def fix_rotgrid_latlon_coords(cube, grid_type, dlat, dlon, start_lat, start_lon):
+    """
+    Wrapper function to add unrotated lat and lon coordinates to a
+    rotated grid cube.
+
+    Parameters
+    ----------
+    cube: Iris cube object (modified in place).
+    grid_type: (string) model horizontal grid type.
+    dlat: (float) meridional spacing between latitude grid points.
+    dlon: (float) zonal spacing between longitude grid points.
+    start_lat: (float) grid latitude origin.
+    start_lon: (float) grid longitude origin.
+    """
+
+    # Rotated grid coordinates
+    rgrid_latitude_coordinate = cube.coord(GRID_LATITUDE)
+    rgrid_longitude_coordinate = cube.coord(GRID_LONGITUDE)
+
+    # Force to double for consistency with CMOR
+    rgrid_latitude_coordinate.points = rgrid_latitude_coordinate.points.astype(np.float64)
+    rgrid_longitude_coordinate.points = rgrid_longitude_coordinate.points.astype(np.float64)
+
+    # Use the rotated grid coordinates to determine the name used
+    # for both rotated and true coordinates
+    # The true coordinates need the suffix on both latitude and longitude.
+    # Note that uv is possible for B grid wind diagnostics so append to the suffix
+    coord_suffix = ''
+    if is_lon_u_grid(rgrid_longitude_coordinate.points, grid_type, dlon, start_lon):
+        lon_name = VAR_NAME_LON_U
+        coord_suffix += 'u'
+    else:
+        lon_name = VAR_NAME_LON_STANDARD
+    if is_lat_v_grid(rgrid_latitude_coordinate.points, grid_type, dlat, start_lat):
+        lat_name = VAR_NAME_LAT_V
+        coord_suffix += 'v'
+    else:
+        lat_name = VAR_NAME_LAT_STANDARD
+
+    rgrid_latitude_coordinate.var_name = f'g{lat_name}'
+    rgrid_latitude_coordinate.long_name = "latitude on rotated grid"
+    rgrid_longitude_coordinate.var_name = f'g{lon_name}'
+    rgrid_longitude_coordinate.long_name = "longitude on rotated grid"
+
+    nlat = rgrid_latitude_coordinate.shape[0]
+    nlon = rgrid_longitude_coordinate.shape[0]
+
+    # Create 2D versions of the grid coordimates as required by unrotate_pole
+    rgrid_lat_2d = iris.util.broadcast_to_shape(rgrid_latitude_coordinate.points,
+                                                (nlat,nlon), [0])
+    rgrid_lon_2d = iris.util.broadcast_to_shape(rgrid_longitude_coordinate.points,
+                                                (nlat,nlon), [1])
+
+    # Add the true unrotated lat, lon as coordinates
+    cs = cube.coord_system()
+    lon_2d, lat_2d = iris.analysis.cartography.unrotate_pole(
+                rgrid_lon_2d, rgrid_lat_2d,
+                cs.grid_north_pole_longitude, cs.grid_north_pole_latitude)
+
+    if coord_suffix:
+        latitude_coordinate = iris.coords.AuxCoord(lat_2d,
+                                 var_name=f'{VAR_NAME_LAT_STANDARD}_{coord_suffix}',
+                                 long_name=f"latitude at {coord_suffix} points",
+                                 standard_name="latitude", units="degrees_north")
+        longitude_coordinate = iris.coords.AuxCoord(lon_2d,
+                                 var_name=f'{VAR_NAME_LON_STANDARD}_{coord_suffix}',
+                                 long_name=f"longitude at {coord_suffix} points",
+                                 standard_name="longitude", units="degrees_east")
+    else:
+        latitude_coordinate = iris.coords.AuxCoord(lat_2d,
+                                 var_name=VAR_NAME_LAT_STANDARD,
+                                 long_name="latitude",
+                                 standard_name="latitude", units="degrees_north")
+        longitude_coordinate = iris.coords.AuxCoord(lon_2d,
+                                 var_name=VAR_NAME_LON_STANDARD,
+                                 long_name="longitude",
+                                 standard_name="longitude", units="degrees_east")
+    # Add auxilary cubes with the glat, glon dimensions
+    glat_dim = cube.coord_dims(GRID_LATITUDE)[0]
+    glon_dim = cube.coord_dims(GRID_LONGITUDE)[0]
+    cube.add_aux_coord(latitude_coordinate, data_dims=(glat_dim, glon_dim))
+    cube.add_aux_coord(longitude_coordinate, data_dims=(glat_dim, glon_dim))
+    cube.coordinates = f"{lon_name} {lat_name}"
 
 
 def get_default_fill_value(cube):
@@ -570,8 +654,16 @@ def process_cubes(cubes, mv, args):
         #   Interval in cell methods isn't reliable so better to remove it.
         c.cell_methods = fix_cell_methods(c)
 
-        fix_latlon_coords(c, mv.grid_type, mv.d_lat, mv.d_lon,
-                          mv.start_lat, mv.start_lon)
+        if isinstance(c.coord_system(), iris.coord_systems.GeogCS):
+            fix_latlon_coords(c, mv.grid_type, mv.d_lat, mv.d_lon,
+                              mv.start_lat, mv.start_lon)
+        elif isinstance(c.coord_system(), iris.coord_systems.RotatedGeogCS):
+            fix_rotgrid_latlon_coords(c, mv.grid_type, mv.d_lat, mv.d_lon,
+                                      mv.start_lat, mv.start_lon)
+        else:
+            msg = "Missing coordinate system for variable (possible timeseries?): \n" f"{c}\n"
+            raise UnsupportedTimeSeriesError(msg)
+
         fix_level_coord(c, mv.z_rho, mv.z_theta)
 
         if do_masking:
@@ -1082,6 +1174,7 @@ def fix_time_coord(cube):
     A (cube, unlimited_dimensions) tuple. Unlimited dimensions is None for
     ancillary files with no time dimension.
     """
+
     try:
         # If time is a dimension but not a coordinate dimension, coord_dims('time')
         # returns empty tuple
