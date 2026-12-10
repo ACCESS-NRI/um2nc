@@ -1,20 +1,18 @@
 name: um2nc-dev
 
 channels:
-    - accessnri
     - conda-forge
     - nodefaults
 
 
 dependencies:
-    - python >=3.10,<3.13
+    - python >=3.11,<=3.15
     - cf-units
     - cftime
     - f90nml
-    - mo_pack
     - mule
     - netcdf4
-    - numpy <2
+    - numpy
     - scitools-iris >=3.11.1
     - setuptools-scm >=8
     - ipykernel
