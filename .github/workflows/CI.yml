@@ -67,7 +67,7 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ steps.get-version.outputs.version }}
         shell: bash -el {0}
-        run: conda build . --no-anaconda-upload --output-folder=./build -c conda-forge -c accessnri
+        run: conda build . --no-anaconda-upload --output-folder=./build -c conda-forge
   
   tests:
     name: Tests
