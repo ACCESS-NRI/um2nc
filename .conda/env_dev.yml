@@ -13,7 +13,7 @@ dependencies:
     - mule
     - netcdf4
     - numpy
-    - scitools-iris >=3.11.1
+    - scitools-iris >=3.16.1
     - setuptools-scm >=8
     - ipykernel
     - nccmp
