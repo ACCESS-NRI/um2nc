@@ -14,7 +14,7 @@ license = { file = "LICENSE" }
 readme = "README.md"
 keywords = ["netCDF", "UM", "postprocessing"]
 dynamic = ["version"]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "cf-units",
     "cftime",
@@ -23,7 +23,7 @@ dependencies = [
     "mule",
     "netcdf4",
     "numpy",
-    "scitools-iris >=3.11.1",
+    "scitools-iris >=3.16.1",
 ]
 
 [project.scripts]

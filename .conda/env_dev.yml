@@ -6,14 +6,14 @@ channels:
 
 
 dependencies:
-    - python >=3.11,<=3.15
+    - python >=3.12,<=3.15
     - cf-units
     - cftime
     - f90nml
     - mule
     - netcdf4
     - numpy
-    - scitools-iris >=3.11.1
+    - scitools-iris >=3.16.1
     - setuptools-scm >=8
     - ipykernel
     - nccmp
