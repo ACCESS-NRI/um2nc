@@ -66,7 +66,7 @@ jobs:
           user: ${{ secrets.ANACONDA_USER_NAME }}
           token: ${{ secrets.ANACONDA_TOKEN }}
           label: main
-          conda_build_args: -c accessnri -c conda-forge -c nodefaults
+          conda_build_args: -c conda-forge -c nodefaults
       
       - name: Upload conda artifact
         uses: actions/upload-artifact@v7
