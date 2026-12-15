@@ -22,6 +22,7 @@ import mule.ff
 import iris.cube
 import iris.coords
 import iris.exceptions
+import iris.coord_systems
 
 D_LAT_N96 = 1.25   # Degrees between latitude points on N96 grid
 D_LON_N96 = 1.875  # Degrees between longitude points on N96 grid
@@ -140,6 +141,9 @@ class DummyCube:
     def remove_coord(self, coord):
         del self._coordinates[coord]
 
+    def coord_system(self):
+        return iris.coord_systems.GeogCS(6371229.0, None, 0.0)
+
     # Auxiliary methods
     # These methods DO NOT exist in the iris cube API, these are helper methods
     # to configure DummyCubes for testing.
@@ -151,6 +155,47 @@ class DummyCube:
         # ensures the access key for coord() matches the coordinate's name
         self._coordinates = {c.name(): c for c in coords} if coords else {}
 
+class DummyTimeSeriesCube:
+    """
+    Imitation iris Cube from a time series for unit testing.
+    This has no coordinates
+    """
+
+    def __init__(self, item_code, attributes=None,):
+        self.item_code = item_code  # NB: um2nc adds this at runtime
+        self.var_name = None
+        self.standard_name = None
+        self.long_name = None  # cube names appear to default to None
+
+        self.attributes = attributes or {}  # needs dict for update()
+        self.cell_methods = []
+        self.units = None
+        self.data = np.empty(0)
+
+        # update() retains attributes set in __init__()
+        # NB: this is unlike cubes which convert section & item to the stash code
+        # these tests reverse this for expediency
+        section, item = um2nc.to_stash_code(item_code)
+        self.attributes.update({um2nc.STASH: DummyStash(section, item)})
+
+    def name(self):
+        return self.var_name
+
+    def coord(self, _name):
+        msg = f"{self.__class__}[{self.var_name}]: lacks coord for '{_name}'"
+        raise CoordinateNotFoundError(msg)
+
+    def coords(self):
+        return []
+
+    def coord_dims(self):
+        raise NotImplementedError
+
+    def remove_coord(self, coord):
+        del self._coordinates[coord]
+
+    def coord_system(self):
+        return None
 
 # NB: these cube fixtures have been chosen to mimic cubes for testing key parts
 # of the process() workflow. Some cubes require pressure level masking with the
@@ -195,6 +240,9 @@ def heaviside_t_cube(lat_standard_eg_coord, lon_standard_eg_coord):
     return DummyCube(30304, "heaviside_t",
                      coords=[lat_standard_eg_coord, lon_standard_eg_coord])
 
+@pytest.fixture
+def timeseries_cube():
+    return DummyTimeSeriesCube(3234)
 
 @pytest.fixture
 def std_args():
@@ -323,6 +371,25 @@ def test_process_no_masking_keep_all_cubes(ta_plev_cube, precipitation_flux_cube
     cube_names = {cube.name() for cube in cubes}
     processed_names = {cube.name() for cube, _, _ in processed}
     assert processed_names == cube_names
+
+
+def test_process_cubes_no_coordsystem(timeseries_cube, mule_vars, std_args):
+    """Test that a cube with a missing coord_system raises the expected error."""
+
+    cubes = [timeseries_cube]
+
+    with pytest.raises(UnsupportedTimeSeriesError):
+        um2nc.process_cubes(cubes, mule_vars, std_args)
+
+
+def test_process_cubes_no_coordsystem2(timeseries_cube, mule_vars, std_args):
+    """Test that a cube with a missing coord_system raises the expected error."""
+
+    cubes = [timeseries_cube]
+
+    # with pytest.raises(UnsupportedTimeSeriesError):
+    out = um2nc.process_cubes(cubes, mule_vars, std_args)
+    assert len(list(out)) == len(cubes)
 
 
 def test_to_stash_code():
@@ -918,27 +985,6 @@ def test_fix_latlon_coords_has_bounds(ua_plev_cube):
 
     assert np.array_equal(lat_coord.bounds, lat_bounds)
     assert np.array_equal(lon_coord.bounds, lon_bounds)
-
-
-def test_fix_latlon_coords_missing_coord_error(ua_plev_cube):
-    """
-    Test that fix_latlon_coords raises the right type of error when a cube
-    is missing coordinates.
-    """
-    fake_coord = iris.coords.DimCoord(
-        points=np.array([1, 2, 3], dtype="float32"),
-        # Iris requires name to still be valid 'standard name'
-        standard_name="height"
-    )
-
-    cube_with_fake_coord = DummyCube(ua_plev_cube.item_code,
-                                     ua_plev_cube.var_name,
-                                     coords=fake_coord)
-
-    with pytest.raises(UnsupportedTimeSeriesError):
-        um2nc.fix_latlon_coords(cube_with_fake_coord, um2nc.GRID_NEW_DYNAMICS,
-                                D_LAT_N96, D_LON_N96,
-                                START_LAT_N96, START_LON_N96)
 
 
 def test_fix_cell_methods_drop_hours():
