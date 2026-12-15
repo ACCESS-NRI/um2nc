@@ -16,6 +16,7 @@ import warnings
 import f90nml
 
 from functools import cached_property
+from iris import COMBINE_POLICY
 
 from um2nc.common import DelayedCubePath
 from um2nc.drivers.common import ModelDriver, find_matching_files, get_ff_date
@@ -41,6 +42,7 @@ class Esm1p5Driver(ModelDriver):
         self._atmosphere_dir = model_directory / "atmosphere"
         self._output_dir = self.atmosphere_dir / "netCDF"
         self._unit_suffixes = ESM1P5_UNIT_SUFFIXES
+        self._combine_policy = "legacy"
 
     @property
     def atmosphere_dir(self):
@@ -49,6 +51,10 @@ class Esm1p5Driver(ModelDriver):
                 errno.ENOENT, os.strerror(errno.ENOENT), self._atmosphere_dir
             )
         return self._atmosphere_dir
+
+    @property
+    def combine_policy(self):
+        return self._combine_policy
 
     @property
     def output_dir(self):
@@ -80,7 +86,8 @@ class Esm1p5Driver(ModelDriver):
         output_path: Path or DelayedCubePath for writing output netCDF.
         process_args: conversion arguments.
         """
-        process(input_path, output_path, process_args)
+        with COMBINE_POLICY.context(self.combine_policy):
+            process(input_path, output_path, process_args)
 
     def get_input_paths(self):
         """
