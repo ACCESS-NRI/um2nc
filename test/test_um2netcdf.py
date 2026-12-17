@@ -29,6 +29,14 @@ D_LON_N96 = 1.875  # Degrees between longitude points on N96 grid
 START_LAT_N96 = -90.0
 START_LON_N96 = 0.0
 
+# Limited area rotated grid
+D_LAT_RGRID = 0.1
+D_LON_RGRID = 0.1
+START_LAT_RGRID = -1.0
+START_LON_RGRID = -1.0
+POLE_LAT_RGRID = -45.0
+POLE_LON_RGRID = 90.0
+
 
 @pytest.fixture
 def z_sea_rho_data():
@@ -101,7 +109,7 @@ class DummyCube:
     """
 
     def __init__(self, item_code, var_name=None, attributes=None,
-                 units=None, coords=None):
+                 units=None, coords=None, rotated=False):
         self.item_code = item_code  # NB: um2nc adds this at runtime
         self.var_name = var_name or "unknown_var"
         self.standard_name = None
@@ -122,6 +130,8 @@ class DummyCube:
         section, item = um2nc.to_stash_code(item_code)
         self.attributes.update({um2nc.STASH: DummyStash(section, item)})
 
+        self.rotated = rotated
+
     def name(self):
         return self.var_name
 
@@ -135,14 +145,26 @@ class DummyCube:
     def coords(self):
         return self._coordinates.values()
 
-    def coord_dims(self):
-        raise NotImplementedError
+    def coord_dims(self, _name):
+        try:
+            # Returns a tuple with the index of this coordinate
+            return list(self._coordinates).index(_name),
+        except ValueError:
+            msg = f"{self.__class__}[{self.var_name}]: lacks coord for '{_name}'"
+            raise CoordinateNotFoundError(msg)
+
+    def add_aux_coord(self, coord, data_dims=None):
+        # No distinction between dimension and auxillary coordinates here
+        self._coordinates[coord.name()] = coord
 
     def remove_coord(self, coord):
         del self._coordinates[coord]
 
     def coord_system(self):
-        return iris.coord_systems.GeogCS(6371229.0, None, 0.0)
+        if self.rotated:
+            return iris.coord_systems.RotatedGeogCS(POLE_LAT_RGRID, POLE_LON_RGRID)
+        else:
+            return iris.coord_systems.GeogCS(6371229.0, None, 0.0)
 
     # Auxiliary methods
     # These methods DO NOT exist in the iris cube API, these are helper methods
@@ -239,6 +261,12 @@ def ta_plev_cube(lat_v_nd_coord, lon_u_nd_coord):
 def heaviside_t_cube(lat_standard_eg_coord, lon_standard_eg_coord):
     return DummyCube(30304, "heaviside_t",
                      coords=[lat_standard_eg_coord, lon_standard_eg_coord])
+
+@pytest.fixture
+def ta_plev_rotgrid_cube(lat_rotgrid_coord, lon_rotgrid_coord):
+    return DummyCube(30204, "ta_plev_rotgrid",
+                     coords=[lat_rotgrid_coord, lon_rotgrid_coord],
+                     rotated=True)
 
 @pytest.fixture
 def timeseries_cube():
@@ -379,17 +407,8 @@ def test_process_cubes_no_coordsystem(timeseries_cube, mule_vars, std_args):
     cubes = [timeseries_cube]
 
     with pytest.raises(UnsupportedTimeSeriesError):
-        um2nc.process_cubes(cubes, mule_vars, std_args)
-
-
-def test_process_cubes_no_coordsystem2(timeseries_cube, mule_vars, std_args):
-    """Test that a cube with a missing coord_system raises the expected error."""
-
-    cubes = [timeseries_cube]
-
-    # with pytest.raises(UnsupportedTimeSeriesError):
-    out = um2nc.process_cubes(cubes, mule_vars, std_args)
-    assert len(list(out)) == len(cubes)
+        # List to force generator to be evaluated
+        list(um2nc.process_cubes(cubes, mule_vars, std_args))
 
 
 def test_to_stash_code():
@@ -796,6 +815,21 @@ def lon_standard_eg_coord():
     lon_points = np.arange(0.5*D_LON_N96, 360, D_LON_N96, dtype="float32")
     return lon_points, um2nc.LONGITUDE
 
+@pytest.fixture
+@to_iris_dimcoord
+def lat_rotgrid_coord():
+    # iris rotated grid DimCoord (End Game)
+    lat_points = (START_LAT_RGRID + 0.5*D_LAT_RGRID +
+                  D_LAT_RGRID*np.arange(20))
+    return lat_points, um2nc.GRID_LATITUDE
+
+@pytest.fixture
+@to_iris_dimcoord
+def lon_rotgrid_coord():
+    # iris rotated grid DimCoord (End Game)
+    lon_points = (START_LON_RGRID + 0.5*D_LON_RGRID +
+                  D_LON_RGRID*np.arange(20))
+    return lon_points, um2nc.GRID_LONGITUDE
 
 def assert_coordinates_are_unmodified(lat_coord, lon_coord):
     """
@@ -985,6 +1019,47 @@ def test_fix_latlon_coords_has_bounds(ua_plev_cube):
 
     assert np.array_equal(lat_coord.bounds, lat_bounds)
     assert np.array_equal(lon_coord.bounds, lon_bounds)
+
+
+# Tests of fix_rotgridlatlon_coords. This function creates true 2D
+# lat and lon coordinates from the rotated grid
+def test_fix_rotgrid_latlon_coords(ta_plev_rotgrid_cube,
+                                   lat_rotgrid_coord,
+                                   lon_rotgrid_coord
+                                   ):
+    """
+    Tests of fix_rotgrid_latlon_coords.
+    """
+
+    cube = ta_plev_rotgrid_cube
+
+    um2nc.fix_rotgrid_latlon_coords(cube, um2nc.GRID_END_GAME,
+                            D_LAT_RGRID, D_LON_RGRID,
+                            START_LAT_RGRID, START_LON_RGRID)
+
+    # Checks post modifications.
+
+    # Dimension coords should be now be named glat/glon
+    assert lat_rotgrid_coord.var_name == 'glat'
+    assert lon_rotgrid_coord.var_name == 'glon'
+
+    # True lat/lon coordinates should have the standard names
+    cube_lat_coord = cube.coord(um2nc.LATITUDE)
+    cube_lon_coord = cube.coord(um2nc.LONGITUDE)
+    assert cube_lat_coord.var_name == um2nc.VAR_NAME_LAT_STANDARD
+    assert cube_lon_coord.var_name == um2nc.VAR_NAME_LON_STANDARD
+
+    cube_lat_coord = cube.coord(um2nc.LATITUDE)
+    cube_lon_coord = cube.coord(um2nc.LONGITUDE)
+    assert cube_lat_coord.var_name == um2nc.VAR_NAME_LAT_STANDARD
+    assert cube_lon_coord.var_name == um2nc.VAR_NAME_LON_STANDARD
+
+    assert is_float64(cube_lat_coord, cube_lon_coord)
+
+    # lat/lon coordinates should be 2D
+    assert cube_lat_coord.points.shape == (len(lat_rotgrid_coord.points),
+                                           len(lon_rotgrid_coord.points))
+    assert cube_lat_coord.points.shape == cube_lon_coord.points.shape
 
 
 def test_fix_cell_methods_drop_hours():
