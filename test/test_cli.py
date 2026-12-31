@@ -28,6 +28,16 @@ def test_parse_args_convert():
     assert no_convert_args_out == convert_args_out
 
 
+@pytest.mark.parametrize("quiet", ["-q", "--quiet"])
+def test_implicit_convert_respects_quiet(quiet, recwarn):
+    with mock.patch("sys.argv", ["um2nc", "input_file", "output_file", quiet]):
+        args = parse_args()
+
+    assert args.command == "convert"
+    assert args.quiet
+    assert not any("No command recognised" in str(w.message) for w in recwarn)
+
+
 def test_noargs_help(capsys):
     """
     Test that help is shown when no arguments are provided.

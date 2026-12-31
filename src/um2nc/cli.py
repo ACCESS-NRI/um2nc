@@ -304,9 +304,10 @@ def parse_args():
         args = parser.parse_args(args=(sys.argv[1:] or ['--help']))
     except argparse.ArgumentError as e:
         if str(e).startswith('argument command: invalid choice:'):
-            arg_str = " ".join(sys.argv[1:])
-            warnings.warn(f"No command recognised among {all_subcommands}. Running `um2nc convert {arg_str}`")
             args = parser.parse_args(['convert'] + sys.argv[1:])
+            if not args.quiet:
+                arg_str = " ".join(sys.argv[1:])
+                warnings.warn(f"No command recognised among {all_subcommands}. Running `um2nc convert {arg_str}`")
         else:
             raise e
 
